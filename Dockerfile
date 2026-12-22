@@ -11,7 +11,7 @@
 # keys ship in the base image, and it avoids apk.cgr.dev / packages.wolfi.dev,
 # which answer 403 to this network.
 
-ARG ALPINE_IMAGE=alpine:3.22@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
+ARG ALPINE_IMAGE=alpine:edge@sha256:568297b25f9e6906a07566e1758d7dcece54caecfc143fc3c2a7f454df4e646f
 
 FROM ${ALPINE_IMAGE} AS seed
 ARG MELANGE_VERSION=0.67.0
@@ -37,9 +37,10 @@ LABEL org.opencontainers.image.source="https://github.com/nexaflow-public/melang
 # git    - melange pipelines fetch sources
 # curl   - the fetch pipeline and ad-hoc debugging
 # sfinfo/apk-tools: apko reads/writes apk metadata
-# proot lives in community, which the Alpine base image does not enable by default.
-RUN grep -q community /etc/apk/repositories || \
-     echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/community" >> /etc/apk/repositories \
+# proot is only in edge/community; the base image enables edge/main alone.
+# Checked with a group so the "|| append" cannot short-circuit the apk add.
+RUN { grep -q community /etc/apk/repositories \
+      || echo "https://dl-cdn.alpinelinux.org/alpine/edge/community" >> /etc/apk/repositories; } \
  && apk add --no-cache proot git curl ca-certificates tar gzip zstd findutils grep sed gawk \
  && command -v proot
 COPY --from=seed /usr/local/bin/melange /usr/local/bin/melange
