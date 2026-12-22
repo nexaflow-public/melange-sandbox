@@ -36,3 +36,6 @@ jobs:
           docker buildx imagetools inspect "$name:${GITHUB_SHA::7}" --format '{{.Manifest.Digest}}'
         env:
           GH_packages_owner: ${{ github.repository_owner }}
+          # The runner does not export GITHUB_TOKEN into run steps; without this
+          # the login receives an empty password.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
