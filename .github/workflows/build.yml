@@ -1,0 +1,38 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          docker build \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t localhost/melange-sandbox:${GITHUB_SHA::7} \
+            .
+      - name: Smoke test (shim + toolchain present)
+        run: |
+          docker run --rm localhost/melange-sandbox:${GITHUB_SHA::7} sh -c \
+            'set -e; melange --help >/dev/null; apko --version >/dev/null; \
+             bwrap --unshare-user true; echo "shim usable; proot: $(command -v proot)"'
+      - name: Push
+        run: |
+          echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          name=ghcr.io/${GH_packages_owner}/melange-sandbox
+          docker tag localhost/melange-sandbox:${GITHUB_SHA::7} "$name:${GITHUB_SHA::7}"
+          docker tag localhost/melange-sandbox:${GITHUB_SHA::7} "$name:latest"
+          docker push "$name:${GITHUB_SHA::7}"
+          docker push "$name:latest"
+          docker buildx imagetools inspect "$name:${GITHUB_SHA::7}" --format '{{.Manifest.Digest}}'
+        env:
+          GH_packages_owner: ${{ github.repository_owner }}

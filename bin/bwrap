@@ -1,0 +1,64 @@
+#!/bin/sh
+# bwrap -> proot shim, for sandbox environments that cannot create namespaces.
+#
+# Accepts the subset of bubblewrap flags melange's bubblewrap runner emits
+# (pkg/container/bubblewrap_runner.go: cmd()):
+#   --bind SRC DST | --ro-bind SRC DST | --dev PATH | --proc PATH
+#   --chdir DIR | --setenv K V | --unshare-* | --uid/--gid | --cap-add/--cap-drop
+#   --die-with-parent --clearenv --new-session
+# Anything it does not understand is dropped rather than failing the build:
+# the isolation these flags provide is already supplied by the enclosing
+# sandbox; this shim exists to give the build the right *filesystem view*.
+set -eu
+
+root=''
+workdir=''
+opts=''
+env_args=''
+cmd=''
+
+add_bind() { # src [dst]
+  [ -e "$1" ] || return 0
+  if [ "$#" -ge 2 ] && [ "$1" != "$2" ]; then
+    opts="$opts -b $1:$2"
+  else
+    opts="$opts -b $1"
+  fi
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bind|--ro-bind|--bind-try|--ro-bind-try)
+      src="${2-}"; dst="${3-}"; shift 3 || break
+      [ -n "$src" ] || continue
+      if [ "$dst" = "/" ]; then root="$src"; else add_bind "$src" "$dst"; fi
+      ;;
+    --dev|--proc)
+      path="${2-}"; shift 2 || break
+      [ -n "$path" ] && add_bind "$path"
+      ;;
+    --chdir) workdir="${2-}"; shift 2 || break ;;
+    --setenv)  env_args="$env_args ${2}=${3}"; shift 3 || break ;;
+    --uid|--gid|--unshare-user-try|--cap-add|--cap-drop) shift 2 || break ;;
+    --unshare*|--die-with-parent|--clearenv|--new-session|--sync-sockets|--sync) shift ;;
+    --) shift; cmd=1; break ;;
+    -*) shift ;;
+    *)  cmd=1; break ;;
+  esac
+done
+
+# No root asked for (e.g. melange's usability probe "bwrap --unshare-user true").
+if [ -z "$root" ] || [ ! -d "$root" ]; then
+  [ "$#" -gt 0 ] || exec /bin/true
+  exec "$@"
+fi
+
+# proot owns the environment: apply --clearenv/--setenv semantics ourselves.
+if [ "$#" -gt 0 ]; then
+  if [ -n "$env_args" ]; then
+    # shellcheck disable=SC2086
+    exec env -i $env_args proot -0 -r "$root" $opts ${workdir:+-w "$workdir"} -- "$@"
+  fi
+  exec proot -0 -r "$root" $opts ${workdir:+-w "$workdir"} -- "$@"
+fi
+exec /bin/true
