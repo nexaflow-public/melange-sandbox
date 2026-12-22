@@ -53,6 +53,29 @@ if [ -z "$root" ] || [ ! -d "$root" ]; then
   exec "$@"
 fi
 
+# apk creates /bin/sh and the other applet links through install *triggers*.
+# melange assembles the guest rootfs by unpacking packages directly (apko does
+# not run apk triggers), so those links are simply absent and proot reports
+# "'sh' not found". Recreate the busybox applet links the way alpine-baselayout
+# would have, before the guest is entered.
+if [ -x "${root}/bin/busybox" ] && [ ! -e "${root}/bin/sh" ]; then
+  for applet in sh ash busybox cat cp mv rm rmdir mkdir ln chmod chown chgrp \
+                 ls ll tar gzip gunzip grep sed awk echo printf true false test \
+                 head tail cut sort uniq wc xargs find date which adduser deluser; do
+    ln -sf /bin/busybox "${root}/bin/${applet}" 2>/dev/null || true
+  done
+fi
+# /etc/os-release is expected by some pipeline steps; apko does not always
+# produce one for a package-only guest.
+if [ ! -e "${root}/etc/os-release" ]; then
+  mkdir -p "${root}/etc" 2>/dev/null || true
+  printf '%s\n' 'NAME="Alpine Linux (melange guest)"' 'ID=alpine' \
+    'VERSION_ID=edge' 'PRETTY_NAME="Alpine Linux edge"' \
+    "HOME_URL=https://alpinelinux.org/" \
+    "BUG_REPORT_URL=https://gitlab.alpinelinux.org/alpine/aports/-/issues" \
+    > "${root}/etc/os-release" 2>/dev/null || true
+fi
+
 # bwrap creates the target directory when binding or chdir-ing into it; proot
 # does not, and melange always chdirs into the build workdir (/home/build).
 if [ -n "$workdir" ]; then
