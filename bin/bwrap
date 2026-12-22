@@ -57,8 +57,8 @@ fi
 if [ "$#" -gt 0 ]; then
   if [ -n "$env_args" ]; then
     # shellcheck disable=SC2086
-    exec env -i $env_args proot -0 -r "$root" $opts ${workdir:+-w "$workdir"} -- "$@"
+    exec env -i $env_args proot -0 -r "$root" $opts ${workdir:+-w "$workdir"} "$@"
   fi
-  exec proot -0 -r "$root" $opts ${workdir:+-w "$workdir"} -- "$@"
+  exec proot -0 -r "$root" $opts ${workdir:+-w "$workdir"} "$@"
 fi
 exec /bin/true
