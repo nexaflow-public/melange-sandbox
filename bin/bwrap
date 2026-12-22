@@ -53,6 +53,18 @@ if [ -z "$root" ] || [ ! -d "$root" ]; then
   exec "$@"
 fi
 
+# bwrap creates the target directory when binding or chdir-ing into it; proot
+# does not, and melange always chdirs into the build workdir (/home/build).
+if [ -n "$workdir" ]; then
+  mkdir -p "${root}${workdir}" 2>/dev/null || true
+fi
+# A guest rootfs built from build-base alone has no resolver config; without it
+# the pipeline steps cannot fetch anything.
+if [ ! -e "${root}/etc/resolv.conf" ] && [ -r /etc/resolv.conf ]; then
+  mkdir -p "${root}/etc" 2>/dev/null || true
+  cp /etc/resolv.conf "${root}/etc/resolv.conf" 2>/dev/null || true
+fi
+
 # proot owns the environment: apply --clearenv/--setenv semantics ourselves.
 if [ "$#" -gt 0 ]; then
   if [ -n "$env_args" ]; then
