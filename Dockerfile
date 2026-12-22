@@ -37,8 +37,11 @@ LABEL org.opencontainers.image.source="https://github.com/nexaflow-public/melang
 # git    - melange pipelines fetch sources
 # curl   - the fetch pipeline and ad-hoc debugging
 # sfinfo/apk-tools: apko reads/writes apk metadata
-RUN apk add --no-cache proot git curl ca-certificates tar gzip zstd findutils grep sed gawk \
- && adduser -D -u 1000 build 2>/dev/null || true
+# proot lives in community, which the Alpine base image does not enable by default.
+RUN grep -q community /etc/apk/repositories || \
+     echo "https://dl-cdn.alpinelinux.org/alpine/v3.22/community" >> /etc/apk/repositories \
+ && apk add --no-cache proot git curl ca-certificates tar gzip zstd findutils grep sed gawk \
+ && command -v proot
 COPY --from=seed /usr/local/bin/melange /usr/local/bin/melange
 COPY --from=seed /usr/local/bin/apko /usr/local/bin/apko
 # The shim: melange resolves "bwrap" from PATH (pkg/container/bubblewrap_runner.go).

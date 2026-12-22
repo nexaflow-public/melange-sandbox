@@ -23,8 +23,8 @@ jobs:
       - name: Smoke test (shim + toolchain present)
         run: |
           docker run --rm localhost/melange-sandbox:${GITHUB_SHA::7} sh -c \
-            'set -e; melange --help >/dev/null; apko --version >/dev/null; \
-             bwrap --unshare-user true; echo "shim usable; proot: $(command -v proot)"'
+            'set -e; melange --help >/dev/null; apko --help >/dev/null; test -x /usr/local/bin/bwrap; command -v proot >/dev/null; \
+             bwrap --unshare-user true; echo "shim usable; proot at $(command -v proot)"'
       - name: Push
         run: |
           echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
