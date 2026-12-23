@@ -76,6 +76,21 @@ if [ ! -e "${root}/etc/os-release" ]; then
     > "${root}/etc/os-release" 2>/dev/null || true
 fi
 
+# melange passes --clearenv, so the egress gateway's trust variables that kagent
+# sets on the Actor (SSL_CERT_FILE, CURL_CA_BUNDLE, ...) never reach the guest.
+# Outbound TLS is intercepted by that gateway, so without its CA every fetch
+# inside the build fails on a self-signed certificate. Append it to the guest
+# trust store, the same way the host sees it.
+for ca in "${SSL_CERT_FILE:-}" "${CURL_CA_BUNDLE:-}" "${REQUESTS_CA_BUNDLE:-}" \
+          "${NODE_EXTRA_CA_CERTS:-}" /etc/ssl/certs/ca-certificates.crt; do
+  [ -n "$ca" ] && [ -r "$ca" ] || continue
+  mkdir -p "${root}/etc/ssl/certs" 2>/dev/null || true
+  grep -q "BEGIN CERTIFICATE" "$ca" 2>/dev/null || continue
+  if ! cmp -s "$ca" "${root}/etc/ssl/certs/ca-certificates.crt" 2>/dev/null; then
+    cat "$ca" >> "${root}/etc/ssl/certs/ca-certificates.crt" 2>/dev/null || true
+  fi
+done
+
 # bwrap creates the target directory when binding or chdir-ing into it; proot
 # does not, and melange always chdirs into the build workdir (/home/build).
 if [ -n "$workdir" ]; then
