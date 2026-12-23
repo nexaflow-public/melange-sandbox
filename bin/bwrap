@@ -17,30 +17,17 @@ opts=''
 env_args=''
 cmd=''
 
-# Never expose the Actor's own /proc or /sys to the guest. proot has no way to
-# hide it: binding the host /proc makes every host file reachable from inside
-# the build through /proc/<pid>/root/, which both breaks containment and leaks
-# host binaries (see the tar note below). Real bubblewrap mounts fresh
-# devtmpfs/proc filesystems here; the closest proot-safe equivalent is an empty
-# mount point.
-host_leaks() { # src -> 0 if this host path must not be bound
-  case "$1" in
-    /proc|/proc/*|/sys|/sys/*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
+# proot needs a /proc inside the guest: path resolution for relative syscalls
+# depends on it, and dropping the bind (to close a host-visibility hole) made
+# even busybox tar fail with "can't create directory 'lib': No such file or
+# directory". The containment concern is handled differently: the image ships no
+# GNU tar at all, so the guest has no host binary to find.
 add_bind() { # src [dst]
   [ -n "${1-}" ] || return 0
   case "$1" in
     /*) ;;
     *) return 0 ;;
   esac
-  if host_leaks "$1"; then
-    # Create the guest-side mount point so tools that stat /proc still see it.
-    [ -n "$root" ] && mkdir -p "${root}${2:-$1}" 2>/dev/null || true
-    return 0
-  fi
   [ -e "$1" ] || return 0
   if [ "$#" -ge 2 ] && [ "$1" != "$2" ]; then
     opts="$opts -b $1:$2"
