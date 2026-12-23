@@ -41,7 +41,7 @@ LABEL org.opencontainers.image.source="https://github.com/nexaflow-public/melang
 # Checked with a group so the "|| append" cannot short-circuit the apk add.
 RUN { grep -q community /etc/apk/repositories \
       || echo "https://dl-cdn.alpinelinux.org/alpine/edge/community" >> /etc/apk/repositories; } \
- && apk add --no-cache proot git curl wget ca-certificates tar gzip zstd findutils grep sed gawk \
+ && apk add --no-cache proot git curl wget ca-certificates gzip zstd findutils grep sed gawk \
  && command -v proot
 COPY --from=seed /usr/local/bin/melange /usr/local/bin/melange
 COPY --from=seed /usr/local/bin/apko /usr/local/bin/apko

@@ -17,7 +17,30 @@ opts=''
 env_args=''
 cmd=''
 
+# Never expose the Actor's own /proc or /sys to the guest. proot has no way to
+# hide it: binding the host /proc makes every host file reachable from inside
+# the build through /proc/<pid>/root/, which both breaks containment and leaks
+# host binaries (see the tar note below). Real bubblewrap mounts fresh
+# devtmpfs/proc filesystems here; the closest proot-safe equivalent is an empty
+# mount point.
+host_leaks() { # src -> 0 if this host path must not be bound
+  case "$1" in
+    /proc|/proc/*|/sys|/sys/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 add_bind() { # src [dst]
+  [ -n "${1-}" ] || return 0
+  case "$1" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+  if host_leaks "$1"; then
+    # Create the guest-side mount point so tools that stat /proc still see it.
+    [ -n "$root" ] && mkdir -p "${root}${2:-$1}" 2>/dev/null || true
+    return 0
+  fi
   [ -e "$1" ] || return 0
   if [ "$#" -ge 2 ] && [ "$1" != "$2" ]; then
     opts="$opts -b $1:$2"
@@ -31,11 +54,15 @@ while [ "$#" -gt 0 ]; do
     --bind|--ro-bind|--bind-try|--ro-bind-try)
       src="${2-}"; dst="${3-}"; shift 3 || break
       [ -n "$src" ] || continue
-      if [ "$dst" = "/" ]; then root="$src"; else add_bind "$src" "$dst"; fi
+      if [ "$dst" = "/" ]; then
+        root="$src"
+      else
+        add_bind "$src" "$dst"
+      fi
       ;;
     --dev|--proc)
       path="${2-}"; shift 2 || break
-      [ -n "$path" ] && add_bind "$path"
+      [ -n "$path" ] && add_bind "$path" "$path"
       ;;
     --chdir) workdir="${2-}"; shift 2 || break ;;
     --setenv)  env_args="$env_args ${2}=${3}"; shift 3 || break ;;
@@ -55,24 +82,40 @@ fi
 
 # apk creates /bin/sh and the other applet links through install *triggers*.
 # melange assembles the guest rootfs by unpacking packages directly (apko does
-# not run apk triggers), so those links are simply absent and proot reports
-# "'sh' not found". Recreate the busybox applet links the way alpine-baselayout
-# would have, before the guest is entered.
+# not run apk triggers), so those links can be absent and proot reports
+# "'sh' not found". Recreate the applet links the way alpine-baselayout would,
+# without clobbering what the recipe deliberately installed.
 if [ -x "${root}/bin/busybox" ]; then
-  # apk creates these links through install triggers, which melange's rootfs
-  # assembly (apko unpacks packages) never runs. Create them unconditionally:
-  # gating on /bin/sh being absent skipped the whole block once the recipe
-  # included alpine-baselayout, silently leaving GNU tar in charge.
-  for applet in sh ash cat cp mv rm rmdir mkdir ln chmod chown chgrp \
+  for applet in cat cp mv rm rmdir mkdir ln chmod chown chgrp \
                  ls ll tar gzip gunzip grep sed awk echo printf true false test \
                  head tail cut sort uniq wc xargs find date which adduser deluser; do
-    ln -sf /bin/busybox "${root}/bin/${applet}" 2>/dev/null || true
+    if [ ! -e "${root}/bin/${applet}" ]; then
+      ln -sf /bin/busybox "${root}/bin/${applet}" 2>/dev/null || true
+    fi
   done
-  # GNU tar applies directory modes through openat()+fchmodat(fd), which proot
-  # cannot translate ("Cannot change mode to rwxr-xr-x: No such file or
-  # directory"); busybox tar uses plain path chmod.
-  [ -d "${root}/usr/bin" ] && ln -sf /bin/busybox "${root}/usr/bin/tar" 2>/dev/null
+  # Keep the recipe's shell: busybox provides /bin/ash, and bash-binsh ships a
+  # real /bin/sh -> bash. Linking sh unconditionally silently downgraded every
+  # pipeline step from bash to ash.
+  if [ ! -e "${root}/bin/sh" ]; then
+    ln -sf /bin/busybox "${root}/bin/sh" 2>/dev/null || true
+    ln -sf /bin/busybox "${root}/bin/ash" 2>/dev/null || true
+  fi
 fi
+
+# GNU tar restores directory modes with openat()+fchmodat(dirfd, ...). proot
+# resolves such fd-relative paths through /proc/<pid>/fd and cannot map a dirfd
+# that lives outside the guest, so the tracee gets a stale ENOENT and the fetch
+# step dies with "tar: <dir>: Cannot change mode to rwxr-xr-x: No such file or
+# directory" (files are fine: tar keeps an fd for those and calls fchmod(fd)).
+# busybox tar only uses plain path syscalls, so shadow every PATH directory
+# rather than just /usr/bin, and only where a tar exists or could be found.
+for d in bin sbin usr/bin usr/sbin usr/local/bin; do
+  if [ -d "${root}/${d}" ] || [ "$d" = "bin" ]; then
+    mkdir -p "${root}/${d}" 2>/dev/null || true
+    ln -sf /bin/busybox "${root}/${d}/tar" 2>/dev/null || true
+  fi
+done
+
 # /etc/os-release is expected by some pipeline steps; apko does not always
 # produce one for a package-only guest.
 if [ ! -e "${root}/etc/os-release" ]; then
@@ -104,8 +147,9 @@ done
 if [ -n "$workdir" ]; then
   mkdir -p "${root}${workdir}" 2>/dev/null || true
 fi
-# A guest rootfs built from build-base alone has no resolver config; without it
-# the pipeline steps cannot fetch anything.
+# Copy (do not bind) the resolver config: a single-file bind is what makes
+# stat() and fstat() disagree on st_dev/st_ino, which wget reports as its
+# "File /etc/wgetrc changed since the last check" security warning.
 if [ ! -e "${root}/etc/resolv.conf" ] && [ -r /etc/resolv.conf ]; then
   mkdir -p "${root}/etc" 2>/dev/null || true
   cp /etc/resolv.conf "${root}/etc/resolv.conf" 2>/dev/null || true
