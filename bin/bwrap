@@ -58,12 +58,20 @@ fi
 # not run apk triggers), so those links are simply absent and proot reports
 # "'sh' not found". Recreate the busybox applet links the way alpine-baselayout
 # would have, before the guest is entered.
-if [ -x "${root}/bin/busybox" ] && [ ! -e "${root}/bin/sh" ]; then
-  for applet in sh ash busybox cat cp mv rm rmdir mkdir ln chmod chown chgrp \
+if [ -x "${root}/bin/busybox" ]; then
+  # apk creates these links through install triggers, which melange's rootfs
+  # assembly (apko unpacks packages) never runs. Create them unconditionally:
+  # gating on /bin/sh being absent skipped the whole block once the recipe
+  # included alpine-baselayout, silently leaving GNU tar in charge.
+  for applet in sh ash cat cp mv rm rmdir mkdir ln chmod chown chgrp \
                  ls ll tar gzip gunzip grep sed awk echo printf true false test \
                  head tail cut sort uniq wc xargs find date which adduser deluser; do
     ln -sf /bin/busybox "${root}/bin/${applet}" 2>/dev/null || true
   done
+  # GNU tar applies directory modes through openat()+fchmodat(fd), which proot
+  # cannot translate ("Cannot change mode to rwxr-xr-x: No such file or
+  # directory"); busybox tar uses plain path chmod.
+  [ -d "${root}/usr/bin" ] && ln -sf /bin/busybox "${root}/usr/bin/tar" 2>/dev/null
 fi
 # /etc/os-release is expected by some pipeline steps; apko does not always
 # produce one for a package-only guest.
