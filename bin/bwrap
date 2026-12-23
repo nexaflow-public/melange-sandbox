@@ -13,6 +13,7 @@ set -eu
 
 root=''
 workdir=''
+ws=''
 opts=''
 env_args=''
 cmd=''
@@ -43,6 +44,15 @@ while [ "$#" -gt 0 ]; do
       [ -n "$src" ] || continue
       if [ "$dst" = "/" ]; then
         root="$src"
+      elif [ "$dst" = "/home/build" ]; then
+        ws="$src"
+        add_bind "$src" "$dst"
+      elif [ "$dst" = "/etc/resolv.conf" ]; then
+        # Skip the single-file bind: it makes stat() and fstat() disagree on
+        # st_dev/st_ino (wget's /etc/wgetrc "Security check failed" warning).
+        # The copy into the rootfs further down is sufficient; melange asks
+        # for this bind on every step, so the skip must be unconditional.
+        :
       else
         add_bind "$src" "$dst"
       fi
@@ -140,6 +150,25 @@ fi
 if [ ! -e "${root}/etc/resolv.conf" ] && [ -r /etc/resolv.conf ]; then
   mkdir -p "${root}/etc" 2>/dev/null || true
   cp /etc/resolv.conf "${root}/etc/resolv.conf" 2>/dev/null || true
+fi
+
+# Diagnostic gate: `touch /tmp/shim.debug` before running melange enables
+# proot's path-translation tracing (-v 2 logs "translate(<cwd> + <path>) ->
+# <host path>" for every translated syscall, proot path.c). Output lands on
+# the shim's stderr, which melange forwards as WARN lines.
+if [ -e /tmp/shim.debug ] || [ -n "${BWRAP_SHIM_DEBUG:-}" ]; then
+  opts="-v 2 $opts"
+fi
+
+# Make the *real* process cwd equal the virtual one. proot emulates chdir and
+# serves relative-path translation from tracee->fs->cwd, but it never sets the
+# process's actual cwd: any syscall that escapes the ptrace trap (musl's stat()
+# goes through statx(332); the seccomp RET_TRACE path under gVisor is the
+# suspected escape) would resolve relative paths against melange's cwd on the
+# Actor instead of the workspace. Aligning the two makes the "translated vs
+# escaped" divergence impossible by construction.
+if [ -n "$ws" ] && [ -d "$ws" ]; then
+  cd "$ws" 2>/dev/null || true
 fi
 
 # proot owns the environment: apply --clearenv/--setenv semantics ourselves.
